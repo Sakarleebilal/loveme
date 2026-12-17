@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>gul.js</title>
+<meta name="theme-color" content="#000000">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+canvas{display:block;width:100vw;height:100vh;height:100dvh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+"use strict";
+const W = 1080, H = 1920, DUR = 70;
+const ROWS = 50, COLS = 90, CW = 8, CH = 16, N = ROWS * COLS, GW = COLS * CW, GH = ROWS * CH;
+const ART_Y = 40, ART_H = 1200, CODE_Y = 1310, PH = 610, LH = 38, FS = 25;
+const RAMP = " .'`,:;-~+=*xcoeXO&0#%8@";
+const FONT = "'DejaVu Sans Mono','Menlo','Consolas','Courier New',monospace";
+const S = 212, CY = -95, BPM = 66;
+const NAME_Q = (new URLSearchParams(location.search).get("isim") || "").replace(/[^\p{L}\p{N} .'-]/gu, "").trim().slice(0, 20);
+const NAME = NAME_Q || "sen";
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+const mod = (a, b) => ((a % b) + b) % b;
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const rnd = mulberry(11);
+function hash(i, k) { let h = (i * 374761393 + k * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+const easeOutBack = a => { a = clamp(a); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * (a - 1) ** 3 + c1 * (a - 1) ** 2; };
+
+// ---------- senaryo: terminale yazilan kod ----------
+const STORY = [
+  [0.4, "$ node gul.js", "cmd"],
+  [1.9, "yükleniyor  ████████████  %100", "out"],
+  [3.2, "// gece geç saatte kod yazarken aklıma sen geldin", "code"],
+  [5.0, 'const sen = new Kişi("' + NAME + '");', "code"],
+  [7.0, "function gülYarat(toprak, su, ışık) {", "code"],
+  [8.4, "  let kök = toprak.derinleş(su);", "code"],
+  [9.8, "  let sap = kök.yüksel(); // usulca, sessizce", "code"],
+  [12.2, "  sap.yaprakVer(2);", "code"],
+  [13.8, "  let tomurcuk = sap.uç();", "code"],
+  [15.4, "  // altın açı: 137.5° — doğanın en güzel sırrı", "code"],
+  [17.6, "  for (let i = 0; i < 89; i++) {", "code"],
+  [19.0, "    tomurcuk.yaprakAç(i * 137.5);", "code"],
+  [20.8, "  }", "code"],
+  [21.6, "  return tomurcuk.çiçekAç();", "code"],
+  [23.0, "}", "code"],
+  [24.2, "gülYarat(toprak, su, ışık);", "code"],
+  [26.4, "> çiçek açıyor ...", "out"],
+  [31.0, "> yapraklar birer birer açılıyor", "out"],
+  [36.0, "> 1 gül, 0 hata.", "out"],
+  [40.0, "// sana bir şey söyleyeceğim", "code"],
+  [42.0, "if (sen.gülüyorsa) {", "code"],
+  [43.4, "  dünya.güzelleş();", "code"],
+  [44.8, "  ben.mutluOl();", "code"],
+  [46.2, "}", "code"],
+  [47.6, "while (sen.gülümsüyor) { ben.mutluluk++; }", "code"],
+  [51.0, 'console.log("gülüşün her şeye değer");', "code"],
+  [54.0, "> gülüşün her şeye değer ♥", "msg"],
+];
+STORY.forEach((l, i) => { const nx = i + 1 < STORY.length ? STORY[i + 1][0] : l[0] + 4; l.push(Math.max(14, l[1].length / Math.max(0.5, nx - l[0] - 0.35))); });
+
+// ---------- 3B gul (yogun nokta bulutu) + sap + yapraklar ----------
+const NT = 1200, NU = 36, TMIN = -2 * Math.PI, TMAX = 15 * Math.PI;
+const SN = 140, SR = 8;
+const TOTAL = NT * NU + SN * SR + 2 * 36 * 14;
+const PX = new Float32Array(TOTAL), PY = new Float32Array(TOTAL), PZ = new Float32Array(TOTAL);
+const QX = new Float32Array(TOTAL), QY = new Float32Array(TOTAL), QZ = new Float32Array(TOTAL);
+const PE = new Float32Array(TOTAL), PU = new Float32Array(TOTAL), TP = new Float32Array(TOTAL), KIND = new Uint8Array(TOTAL);
+function petalX(th) { const m = mod(3.6 * th, 2 * Math.PI); return 1 - 0.5 * ((5 / 4) * (1 - m / Math.PI) ** 2 - 0.25) ** 2; }
+function rosePt(th, u) {
+  const m = mod(3.6 * th, 2 * Math.PI);
+  const x = 1 - 0.5 * ((5 / 4) * (1 - m / Math.PI) ** 2 - 0.25) ** 2;
+  const phi = (Math.PI / 2) * Math.exp(-th / (8 * Math.PI));
+  const h = 1.95653 * u * u * (1.27689 * u - 1) ** 2 * Math.sin(phi);
+  const r = x * (u * Math.sin(phi) + h * Math.cos(phi));
+  return [r * Math.sin(th), r * Math.cos(th), x * (u * Math.cos(phi) - h * Math.sin(phi))];
+}
+let K = 0;
+for (let i = 0; i < NT; i++) {
+  const th = TMIN + (TMAX - TMIN) * i / (NT - 1), frac = (TMAX - th) / (TMAX - TMIN);
+  for (let j = 0; j < NU; j++, K++) {
+    const u = j / (NU - 1), p = rosePt(th, u);
+    PX[K] = p[0]; PY[K] = p[1]; PZ[K] = p[2]; PU[K] = u; PE[K] = clamp((petalX(th) - 0.5) / 0.5);
+    const a = rosePt(th + 0.004, u), b = rosePt(th - 0.004, u), c = rosePt(th, Math.min(1, u + 0.01)), d = rosePt(th, Math.max(0, u - 0.01));
+    const t1 = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], t2 = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
+    let nx = t1[1] * t2[2] - t1[2] * t2[1], ny = t1[2] * t2[0] - t1[0] * t2[2], nz = t1[0] * t2[1] - t1[1] * t2[0];
+    const L = Math.hypot(nx, ny, nz);
+    if (L < 1e-9) { nx = 0; ny = 0; nz = 1; } else { nx /= L; ny /= L; nz /= L; }
+    QX[K] = nx; QY[K] = ny; QZ[K] = nz;
+    TP[K] = frac < 0.14 ? 16 + frac / 0.14 * 6 : 24 + (frac - 0.14) / 0.86 * 14;
+    KIND[K] = 0;
+  }
+}
+const stemP = w => [0.16 * Math.sin(2.4 * w + 0.5) - 0.04, 0, 0.15 - 2.35 * w];
+for (let i = 0; i < SN; i++) {
+  const w = i / (SN - 1), c = stemP(w);
+  for (let j = 0; j < SR; j++, K++) {
+    const an = j / SR * 2 * Math.PI, rr = 0.045;
+    PX[K] = c[0] + rr * Math.cos(an); PY[K] = c[1] + rr * Math.sin(an); PZ[K] = c[2];
+    QX[K] = Math.cos(an); QY[K] = Math.sin(an); QZ[K] = 0; PU[K] = 1; PE[K] = 1; TP[K] = 9.5 + (1 - w) * 6; KIND[K] = 1;
+  }
+}
+for (let lf = 0; lf < 2; lf++) {
+  const w0 = lf ? 0.52 : 0.32, al = lf ? Math.PI - 0.25 : 0.25, c = stemP(w0), dx = Math.cos(al), dy = Math.sin(al);
+  for (let ia = 0; ia < 36; ia++) {
+    const a = ia / 35, wd = 0.17 * Math.pow(Math.sin(Math.PI * Math.pow(a, 0.8)), 0.9);
+    for (let ib = 0; ib < 14; ib++, K++) {
+      const b = ib / 13 * 2 - 1;
+      PX[K] = c[0] + dx * a * 0.62 - dy * b * wd; PY[K] = c[1] + dy * a * 0.62 + dx * b * wd;
+      PZ[K] = c[2] + 0.2 * a - 0.42 * a * a + 0.09 * Math.abs(b) * wd * 3;
+      const nl = Math.hypot(0.9 * b, 1); QX[K] = -dy * b * 0.9 / nl; QY[K] = dx * b * 0.9 / nl; QZ[K] = 1 / nl;
+      PU[K] = Math.abs(b) < 0.1 ? 1.5 : 1; PE[K] = 1; TP[K] = 12.5 + lf * 1.2 + a * 2.5; KIND[K] = 2;
+    }
+  }
+}
+
+// ---------- izgara ----------
+const lum = new Float32Array(N), rgb = new Float32Array(N * 3), zb = new Float32Array(N), chIdx = new Uint8Array(N);
+function paint(i, l, c) { if (l > lum[i]) { lum[i] = l; rgb[i * 3] = c[0]; rgb[i * 3 + 1] = c[1]; rgb[i * 3 + 2] = c[2]; } }
+function plot(x, y, v, c) {
+  const cc = Math.floor((x + GW / 2) / CW), r = Math.floor((y + GH / 2) / CH);
+  if (r >= 0 && r < ROWS && cc >= 0 && cc < COLS) paint(r * COLS + cc, v, c);
+}
+const RAIN = "01{}()<>=;/*+-";
+function rain(t) {                                  // arka planda akan kod yagmuru
+  const st = t < 8 ? 1 : Math.max(0.3, 1 - (t - 8) / 14) * (t > 50 ? 0.6 : 1);
+  for (let c = 0; c < COLS; c += 2) {
+    const sp = 6 + hash(c, 1) * 14, off = hash(c, 2) * 100, len = 8 + Math.floor(hash(c, 3) * 10);
+    const head = (t * sp + off) % (ROWS + len);
+    for (let k = 0; k < len; k++) {
+      const r = Math.floor(head) - k; if (r < 0 || r >= ROWS) continue;
+      const v = 0.34 * st * (1 - k / len) * (hash(c, r) > 0.35 ? 1 : 0.4);
+      if (v > 0.05) paint(r * COLS + c, v, [0.85, 0.18, 0.34]);
+    }
+  }
+}
+const LGT = (() => { const v = [-0.5, -0.45, 0.78], l = Math.hypot(...v); return v.map(a => a / l); })();
+function beat(t) { if (t < 38) return 0; const ph = ((t - 38) * BPM / 60) % 1; return Math.min(1, Math.exp(-7 * ph) + (ph > 0.22 ? 0.5 * Math.exp(-9 * (ph - 0.22)) : 0)); }
+
+function art(t) {
+  lum.fill(0); rgb.fill(0); zb.fill(-1e9);
+  rain(t);
+  const yaw = 0.35 * t, p = 0.55 - 0.05 * smooth((t - 24) / 14);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(p), sp = Math.sin(p);
+  const pulse = 1 + 0.014 * beat(t);
+  for (let k = 0; k < TOTAL; k++) {
+    const tp = TP[k]; if (t < tp) continue;
+    const kind = KIND[k], age = (t - tp) / (kind === 0 ? 1.3 : 0.9);
+    const e = kind === 0 ? easeOutBack(age) * pulse : 1, fade = Math.min(1, age);
+    const x = PX[k] * e, y = PY[k] * e, z = PZ[k] * e;
+    const xr = x * cy + y * sy, yr = -x * sy + y * cy;
+    const scx = xr * S, scy = -(z * cp + yr * sp) * S + CY, depth = -yr * cp + z * sp;
+    const c = Math.floor((scx + GW / 2) / CW), r = Math.floor((scy + GH / 2) / CH);
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) continue;
+    const i = r * COLS + c; if (depth <= zb[i]) continue;
+    zb[i] = depth;
+    const nx = QX[k], ny = QY[k], nz = QZ[k];
+    const nxr = nx * cy + ny * sy, nyr = -nx * sy + ny * cy;
+    const sg = (-nyr * cp + nz * sp) < 0 ? -1 : 1;
+    const l = Math.max(0, sg * (nxr * LGT[0] + nyr * LGT[1] + nz * LGT[2]));
+    if (kind === 0) {
+      const U = PU[k], lm = (0.1 + 0.9 * Math.pow(l, 1.1)) * (0.42 + 0.58 * Math.pow(U, 0.6)) * (0.45 + 0.55 * PE[k]), spec = Math.pow(l, 6) * 0.6 * U * PE[k];
+      lum[i] = clamp(lm * 0.95 + spec * 0.5) * fade;
+      rgb[i * 3] = clamp(lm + spec); rgb[i * 3 + 1] = clamp(0.1 * lm + spec * 0.8); rgb[i * 3 + 2] = clamp(0.2 * lm + spec * 0.9);
+    } else {
+      const lm = (0.22 + 0.75 * l) * (PU[k] > 1.2 ? 1.3 : 1);
+      lum[i] = clamp(lm * 0.9) * fade;
+      rgb[i * 3] = clamp(0.15 * lm); rgb[i * 3 + 1] = clamp(0.85 * lm); rgb[i * 3 + 2] = clamp(0.35 * lm);
+    }
+  }
+  if (t >= 38) {                                     // dusen yapraklar + kivilcimlar
+    for (let k = 0; k < 36; k++) {
+      const per = 9 + hash(k, 5) * 6, ph = mod((t - 38) / per + hash(k, 6), 1);
+      const x = (hash(k, 7) - 0.5) * 520 + 26 * Math.sin(ph * 14 + k), y = -300 + ph * 650;
+      plot(x, y, 0.85 * Math.sin(Math.PI * ph) ** 0.5, [1, 0.45, 0.6]);
+    }
+    for (let k = 0; k < 60; k++) {
+      const age = t - 38 - hash(k, 8) * 0.4; if (age < 0 || age > 1.5) continue;
+      const an = hash(k, 9) * 6.283, sp2 = 80 + hash(k, 10) * 180;
+      plot(Math.cos(an) * sp2 * age, CY - 90 + Math.sin(an) * sp2 * age * 0.8 + 30 * age * age, (1 - age / 1.5) ** 2, [1, 0.85, 0.9]);
+    }
+  }
+  let g = 0;
+  for (let i = 0; i < N; i++) { const q = lum[i] < 0.04 ? 0 : clamp(Math.round(lum[i] * (RAMP.length - 1)), 0, RAMP.length - 1); chIdx[i] = q; if (q) g++; }
+  return g;
+}
+
+// ---------- cizim ----------
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const mk = (w, h) => { const e = document.createElement("canvas"); e.width = w; e.height = h; return e; };
+const A0 = mk(GW, GH), A1 = mk(GW / 4, GH / 4), A2 = mk(GW / 8, GH / 8);
+const a0 = A0.getContext("2d"), a1 = A1.getContext("2d"), a2 = A2.getContext("2d");
+let sc = 1, ox = 0, oy = 0;
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+  sc = Math.min(cv.width / W, cv.height / H); ox = (cv.width - W * sc) / 2; oy = (cv.height - H * sc) / 2;
+}
+addEventListener("resize", resize); resize();
+
+const TOK = /(\/\/.*$)|("[^"]*"|'[^']*'|`[^`]*`)|(\d+\.?\d*)|([\p{L}_$][\p{L}\p{N}_$]*)|(\S)/gu;
+const KW = new Set(["const", "let", "var", "function", "return", "if", "else", "for", "while", "new", "true", "false", "null"]);
+const STORY_TOK = STORY.map(l => {
+  if (l[2] !== "code") return null;
+  const out = []; let m; TOK.lastIndex = 0;
+  while ((m = TOK.exec(l[1]))) {
+    let col = "#d2d7e4";
+    if (m[1]) col = "#6b7694"; else if (m[2]) col = "#9bd27d"; else if (m[3]) col = "#f5a55f";
+    else if (m[4]) {
+      if (KW.has(m[0])) col = "#ff6f8e";
+      else if (l[1].slice(0, m.index).trimEnd().endsWith("function")) col = "#7db8ff";
+      else if (l[1][m.index + m[0].length] === "(") col = "#8ec5ff";
+    }
+    out.push([m.index, m[0], col]);
+  }
+  return out;
+});
+const STAR = Array.from({ length: 90 }, () => [rnd(), rnd(), rnd()]);
+let ADV = 15;
+
+function sceneName(t) { return t < 3 ? "boot" : t < 9.5 ? "toprak" : t < 16 ? "sap" : t < 24 ? "tomurcuk" : t < 38 ? "çiçek" : t < 55 ? "sen" : "gülüş"; }
+
+function drawFrame(t) {
+  const glyphs = art(t);
+  a0.fillStyle = "#000"; a0.fillRect(0, 0, GW, GH);
+  a0.font = "bold 14px " + FONT; a0.textAlign = "center"; a0.textBaseline = "alphabetic";
+  for (let i = 0; i < N; i++) {
+    const q = chIdx[i]; if (!q) continue;
+    a0.fillStyle = `rgb(${rgb[i * 3] * 255 | 0},${rgb[i * 3 + 1] * 255 | 0},${rgb[i * 3 + 2] * 255 | 0})`;
+    a0.fillText(RAMP[q], (i % COLS) * CW + CW / 2, Math.floor(i / COLS) * CH + CH - 4);
+  }
+  a1.imageSmoothingEnabled = a2.imageSmoothingEnabled = true;
+  a1.drawImage(A0, 0, 0, A1.width, A1.height); a2.drawImage(A0, 0, 0, A2.width, A2.height);
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(sc, 0, 0, sc, ox, oy);
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+  for (const [x, y, p] of STAR) {
+    const bb = 20 + 60 * (0.5 + 0.5 * Math.sin(t * 1.5 + p * 20));
+    ctx.fillStyle = `rgb(${bb | 0},${bb | 0},${bb * 1.1 | 0})`; ctx.fillRect(x * W, y * 1240, 2, 2);
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(A0, 0, ART_Y, W, ART_H);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = 0.85; ctx.drawImage(A1, 0, ART_Y, W, ART_H);
+  ctx.globalAlpha = 0.8; ctx.drawImage(A2, 0, ART_Y, W, ART_H);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+
+  // ust bilgi
+  ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
+  ctx.fillStyle = "#e12832"; ctx.beginPath(); ctx.arc(915, 86, 10, 0, 7); ctx.fill();
+  ctx.font = "26px " + FONT; ctx.fillStyle = "#d2d7e1"; ctx.fillText("t " + t.toFixed(1).padStart(4, "0") + "s", 940, 95);
+  if (t >= 48) { ctx.fillStyle = "#ff8fa8"; ctx.fillText("mutluluk " + (Math.floor((t - 48) * 4) + 1), 50, 95); }
+
+  // kod paneli
+  ctx.fillStyle = "#1e202a"; ctx.fillRect(0, 1262, W, 2);
+  ctx.font = "bold 24px " + FONT; ctx.fillStyle = "#eb505a"; ctx.fillText("●", 40, 1298);
+  ctx.font = "24px " + FONT; ctx.fillStyle = "#cdd2de"; ctx.fillText("gul.js", 80, 1298);
+  ctx.textAlign = "right"; ctx.fillStyle = "#696e80"; ctx.fillText("çalışıyor · " + sceneName(t) + " · " + glyphs + " karakter", W - 40, 1298);
+  ctx.textAlign = "left";
+  ctx.save(); ctx.beginPath(); ctx.rect(0, CODE_Y, W, PH); ctx.clip();
+  ctx.font = FS + "px " + FONT; ADV = ctx.measureText("M").width;
+  let pos = 0; for (const l of STORY) pos += smooth((t - l[0]) / 0.3);
+  const baseY = CODE_Y + PH - 46; let codeNo = 0, last = -1;
+  for (let i = 0; i < STORY.length; i++) if (t >= STORY[i][0]) last = i;
+  for (let i = 0; i <= last; i++) {
+    const l = STORY[i], isCode = l[2] === "code"; if (isCode) codeNo++;
+    const y = baseY - (pos - 1 - i) * LH; if (y < CODE_Y - LH || y > CODE_Y + PH) continue;
+    const typed = Math.min(l[1].length, Math.floor((t - l[0]) * l[3]));
+    if (typed <= 0) continue;
+    if (isCode) { ctx.fillStyle = "#4b5060"; ctx.fillText(String(codeNo).padStart(2, " "), 22, y); }
+    if (l[2] === "cmd") { ctx.fillStyle = "#6fe39a"; ctx.fillText("$", 70, y); ctx.fillStyle = "#e6e9f2"; ctx.fillText(l[1].slice(2, typed), 70 + ADV * 2, y); }
+    else if (l[2] === "out") { ctx.fillStyle = "#7fd1b0"; ctx.fillText(l[1].slice(0, typed), 70, y); }
+    else if (l[2] === "msg") { ctx.font = "bold " + FS + "px " + FONT; ctx.fillStyle = "#ff7a98"; ctx.fillText(l[1].slice(0, typed), 70, y); ctx.font = FS + "px " + FONT; }
+    else for (const [c0, txt, col] of STORY_TOK[i]) { if (c0 >= typed) break; ctx.fillStyle = col; ctx.fillText(txt.slice(0, typed - c0), 70 + c0 * ADV, y); }
+    if (i === last && typed < l[1].length || (i === last && Math.floor(t * 2) % 2 === 0)) {
+      ctx.fillStyle = "#ff6f8e"; ctx.fillRect(70 + Math.min(typed, l[1].length) * ADV + (l[2] === "cmd" ? 0 : 0), y - 21, 13, 26);
+    }
+  }
+  const gr = ctx.createLinearGradient(0, CODE_Y, 0, CODE_Y + 130); gr.addColorStop(0, "rgba(0,0,0,1)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = gr; ctx.fillRect(0, CODE_Y, W, 130);
+  ctx.restore();
+
+  // son mesaj
+  if (t >= 55) {
+    const a = smooth((t - 55) / 1.6);
+    ctx.fillStyle = `rgba(0,0,0,${0.62 * a})`; ctx.fillRect(0, ART_Y, W, ART_H);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const lines = [], tl = [56.2, 58.0, 60.2];
+    if (NAME_Q) lines.push([NAME_Q + ",", 74, tl[0] - 1.6]);
+    lines.push(["gülüşün", 128, tl[0]], ["her şeye değer.", 104, tl[1] + 0.8]);
+    let y = 640 - (NAME_Q ? 0 : 40);
+    for (const [txt, size, ts] of lines) {
+      const al = smooth((t - ts) / 1.4); ctx.save(); ctx.globalAlpha = al;
+      ctx.font = "italic 700 " + size + "px Georgia, 'Times New Roman', serif";
+      const wdt = ctx.measureText(txt).width, k = Math.min(1, 940 / wdt);
+      ctx.translate(W / 2, y + (1 - al) * 24); ctx.scale(k, k);
+      ctx.shadowColor = "rgba(255,60,110,.95)"; ctx.shadowBlur = 40; ctx.fillStyle = "#ffc2d1"; ctx.fillText(txt, 0, 0);
+      ctx.restore(); y += size * 1.25;
+    }
+    const hp = 1 + 0.1 * Math.exp(-7 * (((t - 38) * BPM / 60) % 1)), ha = smooth((t - tl[2]) / 1.2);
+    ctx.save(); ctx.globalAlpha = ha; ctx.translate(W / 2, y + 80); ctx.scale(hp, hp);
+    ctx.shadowColor = "rgba(255,40,70,.95)"; ctx.shadowBlur = 50; ctx.fillStyle = "#ff3b5c"; ctx.font = "bold 130px " + FONT; ctx.fillText("\u2665", 0, 0); ctx.restore();
+  }
+  if (t > DUR - 2) { ctx.fillStyle = `rgba(0,0,0,${smooth((t - DUR + 2) / 2)})`; ctx.fillRect(0, 0, W, H); }
+  ctx.restore();
+}
+
+function drawMessage(t, big, small) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(sc, 0, 0, sc, ox, oy);
+  const p = 1 + 0.08 * Math.exp(-7 * ((t * 1.1) % 1));
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.save(); ctx.translate(W / 2, 860); ctx.scale(p, p);
+  ctx.shadowColor = "rgba(255,40,60,.9)"; ctx.shadowBlur = 50; ctx.fillStyle = "#ff2f45";
+  ctx.font = "bold 230px " + FONT; ctx.fillText(big, 0, 0); ctx.restore();
+  ctx.font = "bold 46px " + FONT; ctx.fillStyle = "#cdd2de"; ctx.fillText(small, W / 2, 1070);
+  if (small === "dokun") { ctx.font = "26px " + FONT; ctx.fillStyle = "#6b7080"; ctx.fillText("sesi açık olsun", W / 2, 1140); }
+}
+
+// ---------- muzik (WebAudio, dokununca baslar) ----------
+let actx = null, master = null, wet = null;
+const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+function inten(t) { return t < 8 ? 0.3 + t / 8 * 0.2 : t < 24 ? 0.5 + (t - 8) / 16 * 0.4 : t < 40 ? 1 : t < 54 ? 0.8 : 0.65; }
+function pluck(f, at, dur, g, type) {
+  const o = actx.createOscillator(), v = actx.createGain();
+  o.type = type || "triangle"; o.frequency.value = f;
+  v.gain.setValueAtTime(0.0001, at); v.gain.exponentialRampToValueAtTime(g, at + 0.01); v.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(v); v.connect(master); v.connect(wet); o.start(at); o.stop(at + dur + 0.05);
+}
+function pad(f, at, dur, g) {
+  const o = actx.createOscillator(), v = actx.createGain(); o.type = "sine"; o.frequency.value = f;
+  v.gain.setValueAtTime(0.0001, at); v.gain.linearRampToValueAtTime(g, at + 0.9); v.gain.linearRampToValueAtTime(0.0001, at + dur);
+  o.connect(v); v.connect(master); v.connect(wet); o.start(at); o.stop(at + dur + 0.05);
+}
+function thump(at, vol, f0) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = "sine"; o.frequency.setValueAtTime(f0, at); o.frequency.exponentialRampToValueAtTime(f0 * 0.55, at + 0.16);
+  g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(vol, at + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
+  o.connect(g); g.connect(master); o.start(at); o.stop(at + 0.25);
+}
+function scheduleAudio() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    master = actx.createGain(); master.connect(actx.destination);
+    const b = actx.currentTime + 0.1;
+    master.gain.setValueAtTime(0, b); master.gain.linearRampToValueAtTime(0.6, b + 3); master.gain.setValueAtTime(0.6, b + DUR - 4); master.gain.linearRampToValueAtTime(0, b + DUR - 0.3);
+    const dl = actx.createDelay(1), fb = actx.createGain(); wet = actx.createGain(); dl.delayTime.value = 0.34; fb.gain.value = 0.38; wet.gain.value = 0.3;
+    wet.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(master);
+    const chords = [[57, 60, 64, 69], [53, 57, 60, 65], [60, 64, 67, 72], [55, 59, 62, 67]], bass = [45, 41, 48, 43], pat = [0, 1, 2, 3, 2, 1, 2, 3];
+    const eighth = 60 / 66 / 2, bar = eighth * 8;
+    for (let k = 0; k * bar < DUR; k++) {
+      const t0 = k * bar, I = inten(t0), ch = chords[k % 4];
+      pad(hz(ch[0]), b + t0, bar + 0.4, 0.05 * I); pad(hz(ch[2]), b + t0, bar + 0.4, 0.04 * I);
+      pluck(hz(bass[k % 4]), b + t0, bar * 0.95, 0.2 * I, "sine");
+      for (let s = 0; s < 8; s++) { if (t0 + s * eighth < 1.5 && s % 2) continue; pluck(hz(ch[pat[s]] + 12), b + t0 + s * eighth, 1.3, 0.07 * I, "triangle"); }
+    }
+    for (const t0 of [38, 55]) [76, 79, 81, 84, 88].forEach((m, i) => pluck(hz(m), b + t0 + i * 0.13, 2.2, 0.07, "sine"));
+    for (let t0 = 38; t0 < 54; t0 += 60 / BPM) { thump(b + t0, 0.38, 62); thump(b + t0 + 0.22 * 60 / BPM, 0.24, 70); }
+  } catch (e) { /* ses olmasa da calisir */ }
+}
+
+// ---------- akis ----------
+let state = "idle", t0 = 0;
+function start() { state = "play"; t0 = performance.now() + 50; scheduleAudio(); }
+function onTap(e) { if (state !== "play") { e.preventDefault(); start(); } }
+addEventListener("pointerdown", onTap);
+addEventListener("keydown", e => { if (state !== "play" && (e.key === " " || e.key === "Enter")) start(); });
+function loop(now) {
+  const t = (now - t0) / 1000;
+  if (state === "play") { if (t >= DUR) state = "end"; else drawFrame(Math.max(0, t)); }
+  if (state === "idle") drawMessage(now / 1000, "\u2665", "dokun");
+  else if (state === "end") drawMessage(now / 1000, "\u2665", "tekrar i\u00e7in dokun");
+  requestAnimationFrame(loop);
+}
+window.__g = { drawFrame, art, start, get state() { return state; }, seek(s) { t0 = performance.now() - s * 1000; state = "play"; } };
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
